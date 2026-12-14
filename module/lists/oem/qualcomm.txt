@@ -1,0 +1,4 @@
+# match: qualcomm
+# Verified Qualcomm diagnostic & ANT+ logger bloat
+com.qualcomm.qti.qcom_accesslogkit
+com.dsi.ant.server

@@ -1,0 +1,9 @@
+#!/system/bin/sh
+# Systemless CLI entrypoint placed on PATH via Magisk/KernelSU/APatch overlay
+for _d in /data/adb/modules/droidtune /data/adb/droidtune/module; do
+  if [ -r "$_d/droidtune.sh" ]; then
+    exec sh "$_d/droidtune.sh" "$@"
+  fi
+done
+echo "ERROR: droidtune module not found in /data/adb/modules/droidtune" >&2
+exit 1

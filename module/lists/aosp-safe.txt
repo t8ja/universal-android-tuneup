@@ -1,0 +1,29 @@
+# Curated AOSP & Privacy-Sandbox safe debloat list
+# Every package below is verified as UAD-ng "Recommended" (safe across Android 5-16).
+com.android.egg
+com.android.protips
+com.android.traceur
+com.android.onetimeinitializer
+com.android.providers.partnerbookmarks
+com.android.providers.partnerbrowsercustomizations
+com.android.partnerbrowsercustomizations.tmobile
+com.android.hotwordenrollment.okgoogle
+com.android.hotwordenrollment.xgoogle
+com.android.galaxy4
+com.android.magicsmoke
+com.android.musicvis
+com.android.noisefield
+com.android.phasebeam
+com.android.phasebeamorange
+com.android.adservices.api
+com.android.ext.adservices.api
+com.android.federatedcompute.services
+com.android.ondevicepersonalization.services
+com.google.android.adservices.api
+com.google.android.federatedcompute
+com.google.android.ondevicepersonalization.services
+com.google.mainline.adservices
+com.google.android.feedback
+com.google.android.onetimeinitializer
+com.google.android.androidforwork
+org.chromium.webview_shell

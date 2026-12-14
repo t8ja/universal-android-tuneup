@@ -1,0 +1,16 @@
+# match: samsung oneui
+# Conservative Samsung OneUI telemetry/ad packages (harmless no-ops on AOSP/Evolution X ROMs)
+com.samsung.android.rubin.app
+com.samsung.android.app.spage
+com.samsung.android.bixby.agent
+com.samsung.android.bixby.wakeup
+com.samsung.android.game.gos
+com.samsung.android.game.gametools
+com.samsung.android.aremoji
+com.samsung.android.beaconmanager
+com.samsung.storyservice
+com.sec.android.diagmonagent
+com.sec.spp.push
+com.facebook.system
+com.facebook.appmanager
+com.facebook.services

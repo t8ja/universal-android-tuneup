@@ -1,0 +1,2 @@
+#!/bin/sh
+printf '%s=%s\n' "$1" "$2" >>"$DT_ROOT/props"

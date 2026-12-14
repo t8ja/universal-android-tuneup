@@ -1,0 +1,2 @@
+#!/bin/sh
+printf '%s %s\n' "sm" "$*" >>"$DT_ROOT/.stub_cmds"

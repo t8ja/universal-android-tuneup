@@ -1,0 +1,6 @@
+#!/bin/sh
+if [ "$1" = "package" ] && [ "$2" = "resolve-activity" ]; then
+  echo "com.android.launcher3/.Launcher"
+  exit 0
+fi
+printf 'cmd %s\n' "$*" >>"$DT_ROOT/.stub_cmds"

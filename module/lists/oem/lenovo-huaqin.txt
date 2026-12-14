@@ -1,0 +1,18 @@
+# match: lenovo huaqin tb-7304f tb-7304i tb-7304x
+# Verified Lenovo / Huaqin OEM telemetry & bloat packages
+com.lenovo.ue.device
+com.lenovo.lsf
+com.lenovo.lsf.device
+com.lenovo.lewea
+com.lenovo.weather.theme.dreamlandPad
+com.lenovo.ota
+com.lenovo.tab7e
+com.huaqin.factoryservice
+com.huaqin.factory
+com.huaqin.lenovoprivacy
+com.android.wantjoin.childmode.ctrl
+com.android.wantjoin.settings
+com.motorola.demo
+com.baidu.map.location
+com.focaltech.ft_terminal_test
+com.goodix.rawdata

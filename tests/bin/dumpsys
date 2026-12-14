@@ -1,0 +1,13 @@
+#!/bin/sh
+case "$1" in
+  webviewupdate)
+    echo "Current WebView package (name, version): (com.google.android.webview, 119.0)"
+    echo "  Valid package com.google.android.webview"
+    ;;
+  meminfo)
+    echo "Total RAM: 1024000K"
+    ;;
+  device_policy)
+    echo "  ComponentInfo{com.example.admin/.Receiver}"
+    ;;
+esac

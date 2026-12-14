@@ -1,0 +1,11 @@
+ro.build.version.sdk=22
+ro.build.version.release=5.1
+ro.product.model=9010X
+ro.product.device=Pixi3-10
+ro.product.name=9010X
+ro.product.brand=TCL
+ro.product.manufacturer=TCT
+ro.board.platform=mt8321
+ro.hardware=mt8321
+ro.product.cpu.abi=armeabi-v7a
+ro.config.low_ram=false

@@ -1,0 +1,13 @@
+ro.build.version.sdk=36
+ro.build.version.release=16
+ro.product.model=SM-G970F
+ro.product.device=beyond0lte
+ro.product.name=evolution_beyond0lte
+ro.product.brand=samsung
+ro.product.manufacturer=samsung
+ro.board.platform=exynos9820
+ro.hardware=exynos9820
+ro.product.cpu.abi=arm64-v8a
+ro.evolution.build.version=11.11
+ro.config.low_ram=false
+ro.lmk.use_psi=false

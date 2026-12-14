@@ -1,0 +1,11 @@
+ro.build.version.sdk=27
+ro.build.version.release=8.1.0
+ro.product.model=S31
+ro.product.device=CatS31
+ro.product.name=CatS31
+ro.product.brand=Cat
+ro.product.manufacturer=BullittGroupLimited
+ro.board.platform=msm8909
+ro.hardware=qcom
+ro.product.cpu.abi=armeabi-v7a
+ro.config.low_ram=false

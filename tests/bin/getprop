@@ -1,0 +1,3 @@
+#!/bin/sh
+[ -r "$DT_ROOT/props" ] || exit 0
+awk -F= -v k="$1" '$1==k { sub(/^[^=]*=/, ""); v=$0 } END { if (v!="") print v }' "$DT_ROOT/props"

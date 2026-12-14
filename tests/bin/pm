@@ -1,0 +1,28 @@
+#!/bin/sh
+en="$DT_ROOT/.stub_pkgs_en"
+dis="$DT_ROOT/.stub_pkgs_dis"
+touch "$en" "$dis"
+case "$1" in
+  list)
+    case "$3" in
+      -e) sed 's/^/package:/' "$en" ;;
+      -d) sed 's/^/package:/' "$dis" ;;
+      *)  cat "$en" "$dis" | sed 's/^/package:/' ;;
+    esac
+    ;;
+  disable-user)
+    pkg="$4"
+    grep -vx "$pkg" "$en" >"$en.tmp" 2>/dev/null || true
+    mv "$en.tmp" "$en"
+    printf '%s\n' "$pkg" >>"$dis"
+    ;;
+  enable)
+    pkg="$2"
+    grep -vx "$pkg" "$dis" >"$dis.tmp" 2>/dev/null || true
+    mv "$dis.tmp" "$dis"
+    printf '%s\n' "$pkg" >>"$en"
+    ;;
+  path)
+    echo "package:/system/priv-app/$2/$2.apk"
+    ;;
+esac

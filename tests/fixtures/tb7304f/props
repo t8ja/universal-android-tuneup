@@ -1,0 +1,13 @@
+ro.build.version.sdk=24
+ro.build.version.release=7.0
+ro.product.model=Lenovo TB-7304F
+ro.product.device=TB-7304F
+ro.product.name=TB-7304F
+ro.product.brand=Lenovo
+ro.product.manufacturer=LENOVO
+ro.board.platform=mt8167
+ro.hardware=mt8167
+ro.mediatek.platform=MT8167
+ro.product.cpu.abi=arm64-v8a
+ro.config.low_ram=false
+ro.build.display.id=TB-7304F_S000063_180726_ROW

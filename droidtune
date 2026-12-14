@@ -1,0 +1,646 @@
+#!/usr/bin/env bash
+# DroidTune — PC-Side Universal Rooted Android Orchestrator
+# Works over ADB on Android 5.0-16 (API 21-36), Magisk / KernelSU / APatch.
+# Supports autonomous programmatic tuning (`auto`), PC-hosted `agy` agent tuning (`agy`),
+# and one-command deployment of the universal DroidTune Android APK (`apk`).
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+MODULE_SRC="$SCRIPT_DIR/module"
+REMOTE_STAGE="/data/adb/droidtune/module"
+REMOTE_MOD="/data/adb/modules/droidtune"
+REMOTE_STATE="/data/adb/droidtune"
+REMOTE_CLI="/data/adb/droidtune/bin/droidtune"
+
+DEFAULT_HOSTS_URL="https://adaway.org/hosts.txt"
+UAD_URL="https://raw.githubusercontent.com/Universal-Debloater-Alliance/universal-android-debloater-next-generation/main/resources/assets/uad_lists.json"
+
+ADB_SERIAL=""
+ASSUME_YES=0
+DRY_RUN=0
+PROFILE_ARG=""
+NO_REBOOT=0
+NO_BENCH=0
+SKIP_OPTIMIZE=0
+KEEP_GOOGLE=0
+FAST_BENCH=0
+ROOT_MODE=""
+
+usage() {
+  cat <<'EOF'
+DroidTune — Universal Rooted Android Tune-Up CLI (Linux PC over ADB)
+
+Usage:
+  ./droidtune [global options] <command> [command options]
+
+Global Options:
+  -s, --serial <id>       Target specific ADB device serial
+  -y, --yes               Skip confirmation prompts
+  --dry-run               Preview changes without modifying device state
+  --profile <name>        balanced | performance | battery | safe
+  --no-reboot             Do not reboot automatically in 'auto' mode
+  --no-bench              Skip before/after benchmarks in 'auto' mode
+  --fast                  Use fast snapshot benchmarks (skip app launch/fsync)
+  --skip-optimize         Skip fstrim & ART dexopt compilation
+  --keep-google-apps      Keep optional Google apps during debloat
+  -h, --help              Show this help
+
+Primary Workflows:
+  auto                    Autonomous end-to-end tune-up (audit -> backup -> before bench ->
+                          install module -> apply -> optimize -> reboot -> verify -> after bench -> report)
+  agy [goal...]           Run Antigravity CLI (agy) on this PC to inspect, optimize, and retain
+                          a device-specific adaptation over ADB (works even on 32-bit/1GB devices!)
+  apk [file.apk]          Install & launch the universal DroidTune Android APK on the device
+
+Device Commands:
+  detect [--json]         Probe hardware, SoC, RAM, ZRAM, LMK, Power HAL & ROM
+  audit                   Full sysopt-style hardware/kernel/package audit dump
+  plan                    Dry-run all kernel & settings changes
+  apply                   Sync engine and apply tuning live
+  verify | status         Check live applied state, drift, memory, ZRAM & thermals
+  bench [label]           Capture programmatic benchmark snapshot JSON
+  diff <b.json> <a.json>  Compare before & after benchmark snapshots
+  debloat [--systemless] [--uad recommended|advanced]
+  undebloat               Restore packages disabled by droidtune
+  install-module          Install persistent Magisk/KernelSU/APatch module
+  uninstall               Remove module and restore packages/settings
+  rollback <run_dir>      Restore settings, packages & remove module from backup dir
+  shell                   Open interactive root shell with droidtune on PATH
+
+Optional Extras:
+  extras adblock [url]            Install systemless hosts (default: AdAway)
+  extras remove-adblock           Remove systemless hosts module
+  extras degoogle                 Disable Play Services/GSF/Play Store/Gmail
+  extras restore-google           Re-enable Google core services
+  extras swap-launcher <pkg|apk>  Install/verify HOME launcher & disable stock launcher
+  extras restore-launcher         Re-enable previous launcher
+  extras swap-chrome [wv.apk]     WebView-guarded Chrome disable (Android 7+ safe)
+  extras restore-chrome           Re-enable com.android.chrome
+EOF
+}
+
+adb_cmd() {
+  if [ -n "$ADB_SERIAL" ]; then
+    adb -s "$ADB_SERIAL" "$@"
+  else
+    adb "$@"
+  fi
+}
+
+# Execute a script safely on Android via push-file + __DT_RC sentinel
+# (avoids Android 5/6 adbd stdin truncation and legacy shell v1 exit-code loss).
+remote_root_script() {
+  local script_body="$1"
+  local tmp_local tmp_remote raw rc
+  tmp_local=$(mktemp)
+  tmp_remote="/data/local/tmp/.dt_run_$$_${RANDOM}.sh"
+  printf '%s\n' "$script_body" >"$tmp_local"
+  adb_cmd push "$tmp_local" "$tmp_remote" >/dev/null 2>&1
+  rm -f "$tmp_local"
+
+  local run_cmd="sh '$tmp_remote'; echo \"__DT_RC=\$?\"; rm -f '$tmp_remote'"
+  case "$ROOT_MODE" in
+    direct) raw=$(adb_cmd shell "$run_cmd" | tr -d '\r') ;;
+    su_c)   raw=$(adb_cmd shell "su -c \"$run_cmd\"" | tr -d '\r') ;;
+    su_0)   raw=$(adb_cmd shell "su 0 sh -c \"$run_cmd\"" | tr -d '\r') ;;
+    *)      echo "Error: root mode not initialized" >&2; return 1 ;;
+  esac
+
+  rc=$(printf '%s\n' "$raw" | sed -n 's/^__DT_RC=//p' | tail -n 1)
+  printf '%s\n' "$raw" | grep -v '^__DT_RC=' || true
+  [ -n "$rc" ] || rc=1
+  return "$rc"
+}
+
+preflight() {
+  command -v adb >/dev/null 2>&1 || {
+    echo "Error: 'adb' not found on PATH. Install android-tools / platform-tools." >&2
+    exit 1
+  }
+
+  if [ -z "$ADB_SERIAL" ]; then
+    local dev_count
+    dev_count=$(adb devices | awk 'NR>1 && $2=="device" {c++} END {print c+0}')
+    if [ "$dev_count" -ne 1 ]; then
+      echo "Error: expected 1 authorized ADB device, found $dev_count. Pass -s <serial>." >&2
+      adb devices
+      exit 1
+    fi
+  fi
+
+  # Detect working root elevation method
+  local uid
+  uid=$(adb_cmd shell "id -u" 2>/dev/null | tr -d '\r\n' || true)
+  if [ "$uid" = "0" ]; then
+    ROOT_MODE="direct"
+  else
+    uid=$(adb_cmd shell "su -c 'id -u'" 2>/dev/null | tr -d '\r\n' || true)
+    if [ "$uid" = "0" ]; then
+      ROOT_MODE="su_c"
+    else
+      uid=$(adb_cmd shell "su 0 id -u" 2>/dev/null | tr -d '\r\n' || true)
+      if [ "$uid" = "0" ]; then
+        ROOT_MODE="su_0"
+      else
+        echo "Error: Root shell failed (approve Magisk/KernelSU/APatch superuser prompt on device)." >&2
+        exit 1
+      fi
+    fi
+  fi
+}
+
+sync_engine() {
+  local tmp_tar
+  tmp_tar=$(mktemp /tmp/dt_mod_XXXXXX.tar)
+  (cd "$MODULE_SRC" && tar -cf "$tmp_tar" .)
+  adb_cmd push "$tmp_tar" /data/local/tmp/.dt_mod.tar >/dev/null 2>&1
+  rm -f "$tmp_tar"
+
+  remote_root_script "
+    mkdir -p '$REMOTE_STATE' '$REMOTE_STAGE' '$REMOTE_STATE/bin' '$REMOTE_STATE/bench' '$REMOTE_STATE/tmp'
+    rm -rf '$REMOTE_STAGE'
+    mkdir -p '$REMOTE_STAGE'
+    if command -v tar >/dev/null 2>&1; then
+      tar -xf /data/local/tmp/.dt_mod.tar -C '$REMOTE_STAGE'
+    elif [ -x /data/adb/magisk/busybox ]; then
+      /data/adb/magisk/busybox tar -xf /data/local/tmp/.dt_mod.tar -C '$REMOTE_STAGE'
+    elif [ -x /data/adb/ksu/bin/busybox ]; then
+      /data/adb/ksu/bin/busybox tar -xf /data/local/tmp/.dt_mod.tar -C '$REMOTE_STAGE'
+    elif [ -x /data/adb/ap/bin/busybox ]; then
+      /data/adb/ap/bin/busybox tar -xf /data/local/tmp/.dt_mod.tar -C '$REMOTE_STAGE'
+    else
+      echo 'ERROR: no tar binary found on device' >&2
+      exit 1
+    fi
+    rm -f /data/local/tmp/.dt_mod.tar
+    chmod 0755 '$REMOTE_STAGE/droidtune.sh' '$REMOTE_STAGE/service.sh' '$REMOTE_STAGE/post-fs-data.sh' \
+               '$REMOTE_STAGE/customize.sh' '$REMOTE_STAGE/uninstall.sh' '$REMOTE_STAGE/action.sh' \
+               '$REMOTE_STAGE/system/bin/droidtune'
+    cat << 'WRAP' > '$REMOTE_CLI'
+#!/system/bin/sh
+exec sh '$REMOTE_STAGE/droidtune.sh' \"\$@\"
+WRAP
+    chmod 0755 '$REMOTE_CLI'
+  " >/dev/null
+}
+
+install_module_on_device() {
+  sync_engine
+  local zip_path
+  zip_path=$("$SCRIPT_DIR/build.sh" --module-only --print-path 2>/dev/null || true)
+
+  if [ -n "$zip_path" ] && [ -f "$zip_path" ]; then
+    adb_cmd push "$zip_path" /data/local/tmp/droidtune-module.zip >/dev/null 2>&1
+    remote_root_script "
+      if command -v magisk >/dev/null 2>&1 && magisk --install-module /data/local/tmp/droidtune-module.zip 2>/dev/null; then
+        echo 'Installed via magisk --install-module'
+      elif [ -x /data/adb/ksu/bin/ksud ] && /data/adb/ksu/bin/ksud module install /data/local/tmp/droidtune-module.zip 2>/dev/null; then
+        echo 'Installed via ksud module install'
+      elif [ -x /data/adb/ap/bin/apd ] && /data/adb/ap/bin/apd module install /data/local/tmp/droidtune-module.zip 2>/dev/null; then
+        echo 'Installed via apd module install'
+      else
+        mkdir -p /data/adb/modules
+        rm -rf '$REMOTE_MOD'
+        cp -r '$REMOTE_STAGE' '$REMOTE_MOD'
+        chmod 0755 '$REMOTE_MOD/droidtune.sh' '$REMOTE_MOD/service.sh' '$REMOTE_MOD/post-fs-data.sh' \
+                   '$REMOTE_MOD/customize.sh' '$REMOTE_MOD/uninstall.sh' '$REMOTE_MOD/action.sh' \
+                   '$REMOTE_MOD/system/bin/droidtune'
+        echo 'Installed directly to $REMOTE_MOD'
+      fi
+      rm -f /data/local/tmp/droidtune-module.zip
+    "
+  else
+    remote_root_script "
+      mkdir -p /data/adb/modules
+      rm -rf '$REMOTE_MOD'
+      cp -r '$REMOTE_STAGE' '$REMOTE_MOD'
+      chmod 0755 '$REMOTE_MOD/droidtune.sh' '$REMOTE_MOD/service.sh' '$REMOTE_MOD/post-fs-data.sh' \
+                 '$REMOTE_MOD/customize.sh' '$REMOTE_MOD/uninstall.sh' '$REMOTE_MOD/action.sh' \
+                 '$REMOTE_MOD/system/bin/droidtune'
+      echo 'Installed directly to $REMOTE_MOD'
+    "
+  fi
+}
+
+backup_device_state() {
+  local run_dir="$1"
+  mkdir -p "$run_dir"
+  remote_root_script "'$REMOTE_CLI' detect" >"$run_dir/detect.env"
+  remote_root_script "'$REMOTE_CLI' detect --json" >"$run_dir/detect.json"
+  remote_root_script "'$REMOTE_CLI' audit" >"$run_dir/audit.txt"
+  remote_root_script "pm list packages -e | tr -d '\r' | sort" >"$run_dir/enabled_packages.txt"
+  remote_root_script "pm list packages -d | tr -d '\r' | sort" >"$run_dir/disabled_packages.txt"
+  remote_root_script "pm list packages | tr -d '\r' | sort" >"$run_dir/all_packages.txt"
+  remote_root_script "settings list global 2>/dev/null | sort" >"$run_dir/settings_global.txt" || true
+}
+
+wait_for_boot() {
+  echo "Waiting for device to reboot and finish booting..."
+  adb_cmd wait-for-device
+  local tries=0
+  while [ "$tries" -lt 90 ]; do
+    local bc
+    bc=$(adb_cmd shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n' || true)
+    if [ "$bc" = "1" ]; then
+      echo "Boot completed! Waiting 25s for DroidTune boot service to settle..."
+      sleep 25
+      return 0
+    fi
+    sleep 2
+    tries=$((tries + 1))
+  done
+  echo "Warning: timed out waiting for sys.boot_completed=1" >&2
+}
+
+cmd_auto() {
+  sync_engine
+  local model ts run_dir
+  model=$(adb_cmd shell getprop ro.product.model 2>/dev/null | tr -d '\r\n ' | tr -cd 'A-Za-z0-9._-')
+  [ -n "$model" ] || model="android"
+  ts=$(date +%Y%m%d_%H%M%S)
+  run_dir="$SCRIPT_DIR/runs/${model}_${ts}"
+
+  echo "[1/9] Backing up device telemetry, packages & settings to $run_dir ..."
+  backup_device_state "$run_dir"
+
+  if [ -n "$PROFILE_ARG" ]; then
+    remote_root_script "'$REMOTE_CLI' profile '$PROFILE_ARG'" >/dev/null
+  fi
+
+  local fast_flag=""
+  [ "$FAST_BENCH" = 1 ] && fast_flag="--fast"
+
+  if [ "$NO_BENCH" = 0 ]; then
+    echo "[2/9] Capturing BEFORE diagnostic & benchmark snapshot..."
+    remote_root_script "'$REMOTE_CLI' bench before $fast_flag" >"$run_dir/before.json"
+  fi
+
+  echo "[3/9] Generating dry-run plan..."
+  remote_root_script "'$REMOTE_CLI' plan" | tee "$run_dir/plan.txt"
+
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "Dry-run complete (--dry-run). Plan saved to $run_dir/plan.txt"
+    return 0
+  fi
+
+  if [ "$ASSUME_YES" = 0 ]; then
+    read -r -p "Proceed with applying tweaks & installing boot module? [y/N] " ans
+    [[ "$ans" =~ ^[Yy]$ ]] || { echo "Aborted."; exit 0; }
+  fi
+
+  echo "[4/9] Installing Magisk/KernelSU/APatch boot module..."
+  install_module_on_device
+
+  echo "[5/9] Applying Android userspace settings & safe debloat..."
+  remote_root_script "'$REMOTE_CLI' settings apply"
+  local keep_flag=""
+  [ "$KEEP_GOOGLE" = 1 ] && keep_flag="--keep-google"
+  remote_root_script "'$REMOTE_CLI' debloat $keep_flag"
+
+  echo "[6/9] Applying kernel/VM/ZRAM/LMK/IO/CPU tuning live..."
+  remote_root_script "'$REMOTE_CLI' apply --enforce"
+
+  if [ "$SKIP_OPTIMIZE" = 0 ]; then
+    echo "[7/9] Running storage TRIM & ART profile compilation..."
+    remote_root_script "'$REMOTE_CLI' optimize"
+  else
+    echo "[7/9] Skipping optimize (--skip-optimize)."
+  fi
+
+  if [ "$NO_REBOOT" = 0 ]; then
+    echo "[8/9] Rebooting device to verify boot persistence..."
+    adb_cmd reboot
+    sleep 5
+    wait_for_boot
+  else
+    echo "[8/9] Skipping reboot (--no-reboot)."
+  fi
+
+  echo "[9/9] Verifying post-tune state & generating Before vs. After report..."
+  remote_root_script "'$REMOTE_CLI' verify" | tee "$run_dir/verify.txt"
+
+  if [ "$NO_BENCH" = 0 ]; then
+    remote_root_script "'$REMOTE_CLI' bench after $fast_flag" >"$run_dir/after.json"
+    remote_root_script "'$REMOTE_CLI' diff '$REMOTE_STATE/bench/before.json' '$REMOTE_STATE/bench/after.json' --markdown" >"$run_dir/report.md"
+    echo ""
+    cat "$run_dir/report.md"
+  fi
+  echo ""
+  echo "Run artifacts & rollback backup saved in: $run_dir"
+  echo "To rollback anytime: ./droidtune rollback '$run_dir'"
+}
+
+cmd_agy() {
+  command -v agy >/dev/null 2>&1 || {
+    echo "Error: Antigravity CLI ('agy') not found on this PC." >&2
+    echo "Install it via: curl -fsSL https://antigravity.google/cli/install.sh | bash" >&2
+    echo "Or install the DroidTune Android APK on-device with: ./droidtune apk" >&2
+    exit 1
+  }
+  local goal="${*:-Optimize this rooted Android device for maximum UI responsiveness, memory headroom, and I/O smoothness while preserving thermals, stability, and core apps. Detect any errors/drift, retain a persistent device adaptation, and verify improvement.}"
+
+  sync_engine
+  local model ts run_dir ws
+  model=$(adb_cmd shell getprop ro.product.model 2>/dev/null | tr -d '\r\n ' | tr -cd 'A-Za-z0-9._-')
+  [ -n "$model" ] || model="android"
+  ts=$(date +%Y%m%d_%H%M%S)
+  run_dir="$SCRIPT_DIR/runs/${model}_agy_${ts}"
+  ws="$run_dir/workspace"
+  mkdir -p "$ws"
+
+  echo "[1/5] Extracting programmatic sysopt telemetry & BEFORE snapshot..."
+  backup_device_state "$run_dir"
+  cp "$run_dir/detect.json" "$ws/device_profile.json"
+  cp "$run_dir/audit.txt" "$ws/audit.txt"
+  local fast_flag=""
+  [ "$FAST_BENCH" = 1 ] && fast_flag="--fast"
+  remote_root_script "'$REMOTE_CLI' bench before $fast_flag" >"$ws/before_benchmark.json"
+  remote_root_script "'$REMOTE_CLI' plan" >"$ws/deterministic_plan.txt"
+
+  cat >"$ws/AGENTS.md" <<EOF
+# DroidTune PC-to-ADB Optimization Contract
+You are optimizing the connected rooted Android device ($model) over ADB using \`$SCRIPT_DIR/droidtune\`.
+
+## Goal
+$goal
+
+## Workspace Files
+- \`device_profile.json\` — programmatic sysopt hardware/kernel/ROM/Power HAL telemetry
+- \`audit.txt\` — full diagnostic audit
+- \`before_benchmark.json\` — BEFORE baseline metrics
+- \`deterministic_plan.txt\` — default programmatic plan
+
+## Commands You Can Run
+- \`$SCRIPT_DIR/droidtune apply\` / \`verify\` / \`plan\` / \`debloat --dry-run\`
+- Persist device-specific adaptations into \`$ws/device_adaptation.conf\` and optional \`$ws/device_hook.sh\` (using \`want CATEGORY PATH VALUE REASON\`) and \`$ws/adaptation_notes.md\`.
+- Push & validate them with \`adb push\` -> \`/data/adb/droidtune/\` and \`$SCRIPT_DIR/droidtune shell\` or \`droidtune adapt validate\`.
+
+## HARD SAFETY RULES
+- NEVER touch thermal limits, voltage/OC tables, or /system /vendor partitions directly.
+- NEVER fight Power HAL owned paths in \`device_profile.json\`.
+- NEVER disable active launchers, keyboards, WebView, telephony/SMS, or root managers.
+EOF
+
+  echo "[2/5] Launching Antigravity CLI (agy) in $ws ..."
+  (
+    cd "$ws"
+    agy -p "Read AGENTS.md, device_profile.json, before_benchmark.json, and deterministic_plan.txt. Accomplish the Goal safely, write any needed device adaptation files to $ws/device_adaptation.conf and $ws/device_hook.sh (and adaptation_notes.md), install them onto the device, verify with zero failures/drift, and summarize results." \
+      --dangerously-skip-permissions \
+      --print-timeout 15m
+  )
+
+  echo "[3/5] Syncing & validating any retained device adaptation files..."
+  for f in device_adaptation.conf device_hook.sh device_debloat.txt device_protect.txt adaptation_notes.md; do
+    if [ -s "$ws/$f" ]; then
+      adb_cmd push "$ws/$f" "/data/local/tmp/.dt_$f" >/dev/null 2>&1
+      remote_root_script "mv '/data/local/tmp/.dt_$f' '$REMOTE_STATE/$f'"
+    fi
+  done
+  remote_root_script "'$REMOTE_CLI' adapt validate" || {
+    echo "WARNING: adaptation failed validation; resetting unsafe adaptation!" >&2
+    remote_root_script "'$REMOTE_CLI' adapt reset"
+  }
+
+  echo "[4/5] Installing persistent boot module & enforcing..."
+  install_module_on_device
+  remote_root_script "'$REMOTE_CLI' apply --enforce"
+  remote_root_script "'$REMOTE_CLI' settings apply"
+
+  echo "[5/5] Capturing AFTER snapshot & Before/After comparison report..."
+  remote_root_script "'$REMOTE_CLI' bench after $fast_flag" >"$run_dir/after.json"
+  remote_root_script "'$REMOTE_CLI' diff '$REMOTE_STATE/bench/before.json' '$REMOTE_STATE/bench/after.json' --markdown" >"$run_dir/report.md"
+  cat "$run_dir/report.md"
+  echo "Saved full run & report to $run_dir/report.md"
+}
+
+cmd_apk() {
+  local apk="${1:-}"
+  if [ -z "$apk" ]; then
+    apk=$(find "$SCRIPT_DIR/dist" "$SCRIPT_DIR/app/app/build/outputs/apk/release" -maxdepth 1 -name '*.apk' -print 2>/dev/null | head -n 1 || true)
+  fi
+  if [ -z "$apk" ] || [ ! -f "$apk" ]; then
+    echo "Building DroidTune APK..."
+    "$SCRIPT_DIR/build.sh" --apk-only
+    apk=$(find "$SCRIPT_DIR/dist" -maxdepth 1 -name 'DroidTune*.apk' -print 2>/dev/null | head -n 1 || true)
+  fi
+  [ -f "$apk" ] || { echo "Error: APK not found. Run ./build.sh first." >&2; exit 1; }
+  echo "Installing $apk ..."
+  adb_cmd install -r "$apk"
+  echo "Launching DroidTune app..."
+  adb_cmd shell am start -n com.droidtune.app/.MainActivity >/dev/null 2>&1 || true
+}
+
+cmd_debloat() {
+  sync_engine
+  local uad_tier="" pass_args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --uad)
+        shift
+        uad_tier="${1:-recommended}"
+        ;;
+      *) pass_args+=("$1") ;;
+    esac
+    shift
+  done
+  [ "$DRY_RUN" = 1 ] && pass_args+=("--dry-run")
+  [ "$KEEP_GOOGLE" = 1 ] && pass_args+=("--keep-google")
+
+  if [ -n "$uad_tier" ]; then
+    local cache_uad="$SCRIPT_DIR/runs/.uad_lists.json"
+    mkdir -p "$SCRIPT_DIR/runs"
+    if [ ! -s "$cache_uad" ]; then
+      echo "Downloading UAD-ng package database..."
+      curl -fsSL "$UAD_URL" -o "$cache_uad"
+    fi
+    local tmp_list
+    tmp_list=$(mktemp)
+    local cap_tier
+    case "$(printf '%s' "$uad_tier" | tr '[:upper:]' '[:lower:]')" in
+      recommended) cap_tier="Recommended" ;;
+      advanced) cap_tier="Advanced" ;;
+      *) echo "Error: --uad supports 'recommended' or 'advanced'" >&2; rm -f "$tmp_list"; exit 1 ;;
+    esac
+    if command -v jq >/dev/null 2>&1; then
+      jq -r --arg t "$cap_tier" 'to_entries[] | select(.value.removal == $t) | .key' "$cache_uad" >"$tmp_list"
+    else
+      python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("\n".join(k for k,v in d.items() if v.get("removal")==sys.argv[2]))' "$cache_uad" "$cap_tier" >"$tmp_list"
+    fi
+    adb_cmd push "$tmp_list" /data/local/tmp/.dt_uad.txt >/dev/null 2>&1
+    rm -f "$tmp_list"
+    pass_args+=("--file" "/data/local/tmp/.dt_uad.txt")
+  fi
+
+  remote_root_script "'$REMOTE_CLI' debloat ${pass_args[*]:-}; rm -f /data/local/tmp/.dt_uad.txt"
+}
+
+cmd_extras() {
+  sync_engine
+  local sub="${1:-}"
+  [ $# -gt 0 ] && shift
+  case "$sub" in
+    adblock)
+      local url="${1:-$DEFAULT_HOSTS_URL}"
+      command -v curl >/dev/null 2>&1 || { echo "Error: curl required" >&2; exit 1; }
+      local tmp_raw tmp_clean
+      tmp_raw=$(mktemp)
+      tmp_clean=$(mktemp)
+      echo "Downloading hosts from $url ..."
+      curl -fsSL "$url" -o "$tmp_raw"
+      {
+        printf '127.0.0.1 localhost\n::1 localhost\n'
+        tr -d '\r' <"$tmp_raw" | awk '
+          /^[[:space:]]*(0\.0\.0\.0|127\.0\.0\.1)[[:space:]]+/ {
+            h=$2; if (h!="" && h!="localhost" && h!="localhost.localdomain" && h!="0.0.0.0" && h!~/^#/) print "0.0.0.0 " h
+          }' | sort -u
+      } >"$tmp_clean"
+      rm -f "$tmp_raw"
+      adb_cmd push "$tmp_clean" /data/local/tmp/.dt_hosts >/dev/null 2>&1
+      rm -f "$tmp_clean"
+      remote_root_script "'$REMOTE_CLI' extras adblock-install /data/local/tmp/.dt_hosts && rm -f /data/local/tmp/.dt_hosts"
+      ;;
+    remove-adblock)
+      remote_root_script "'$REMOTE_CLI' extras adblock-remove"
+      ;;
+    degoogle)
+      remote_root_script "'$REMOTE_CLI' extras degoogle"
+      ;;
+    restore-google)
+      remote_root_script "'$REMOTE_CLI' extras restore-google"
+      ;;
+    swap-launcher)
+      local target="${1:-}"
+      [ -n "$target" ] || { echo "Usage: ./droidtune extras swap-launcher <pkg|apk>" >&2; exit 1; }
+      local pkg="$target"
+      if [ -f "$target" ]; then
+        echo "Installing launcher APK $target..."
+        adb_cmd install -r "$target"
+        if command -v aapt2 >/dev/null 2>&1; then
+          pkg=$(aapt2 dump packagename "$target" 2>/dev/null || true)
+        elif command -v aapt >/dev/null 2>&1; then
+          pkg=$(aapt dump badging "$target" 2>/dev/null | awk -F"'" '/package: name=/{print $2; exit}')
+        fi
+        if [ -z "$pkg" ] || [ "$pkg" = "$target" ]; then
+          read -r -p "Enter installed launcher package name: " pkg
+        fi
+      fi
+      remote_root_script "'$REMOTE_CLI' extras swap-launcher '$pkg'"
+      ;;
+    restore-launcher)
+      remote_root_script "'$REMOTE_CLI' extras restore-launcher"
+      ;;
+    swap-chrome)
+      local wv="${1:-}"
+      if [ -n "$wv" ] && [ -f "$wv" ]; then
+        echo "Installing standalone WebView APK $wv..."
+        adb_cmd install -r "$wv"
+        sleep 2
+      fi
+      remote_root_script "'$REMOTE_CLI' extras swap-chrome"
+      ;;
+    restore-chrome)
+      remote_root_script "'$REMOTE_CLI' extras restore-chrome"
+      ;;
+    *)
+      echo "Unknown extras subcommand: $sub" >&2
+      usage
+      exit 1
+      ;;
+  esac
+}
+
+cmd_rollback() {
+  local run_dir="${1:-}"
+  sync_engine
+  remote_root_script "
+    '$REMOTE_CLI' restore
+    rm -rf '$REMOTE_MOD'
+  "
+  if [ -n "$run_dir" ] && [ -f "$run_dir/enabled_packages.txt" ]; then
+    echo "Re-enabling any packages that were enabled in $run_dir/enabled_packages.txt ..."
+    adb_cmd push "$run_dir/enabled_packages.txt" /data/local/tmp/.dt_restore_pkgs.txt >/dev/null 2>&1
+    # shellcheck disable=SC2016
+    remote_root_script '
+      DISABLED=$(pm list packages -d | tr -d "\r")
+      while IFS= read -r line; do
+        pkg="${line#package:}"
+        [ -n "$pkg" ] || continue
+        printf "%s\n" "$DISABLED" | grep -qx "package:$pkg" && pm enable "$pkg" >/dev/null 2>&1 || true
+      done < /data/local/tmp/.dt_restore_pkgs.txt
+      rm -f /data/local/tmp/.dt_restore_pkgs.txt
+    '
+  fi
+  echo "Rollback complete. Reboot device with: adb reboot"
+}
+
+# Parse global flags before subcommand
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s | --serial)
+      shift
+      ADB_SERIAL="${1:-}"
+      ;;
+    -y | --yes) ASSUME_YES=1 ;;
+    --dry-run) DRY_RUN=1 ;;
+    --profile)
+      shift
+      PROFILE_ARG="${1:-}"
+      ;;
+    --no-reboot) NO_REBOOT=1 ;;
+    --no-bench) NO_BENCH=1 ;;
+    --fast) FAST_BENCH=1 ;;
+    --skip-optimize) SKIP_OPTIMIZE=1 ;;
+    --keep-google-apps | --keep-google) KEEP_GOOGLE=1 ;;
+    -h | --help) usage; exit 0 ;;
+    --) shift; break ;;
+    -*)
+      echo "Unknown global option: $1" >&2
+      usage
+      exit 1
+      ;;
+    *) break ;;
+  esac
+  shift
+done
+
+CMD="${1:-help}"
+[ $# -gt 0 ] && shift
+
+if [ "$CMD" = "help" ]; then
+  usage
+  exit 0
+fi
+
+preflight
+
+case "$CMD" in
+  auto)           cmd_auto "$@" ;;
+  agy)            cmd_agy "$@" ;;
+  apk)            cmd_apk "$@" ;;
+  detect)         sync_engine; remote_root_script "'$REMOTE_CLI' detect $*" ;;
+  audit)          sync_engine; remote_root_script "'$REMOTE_CLI' audit $*" ;;
+  plan)           sync_engine; remote_root_script "'$REMOTE_CLI' plan ${PROFILE_ARG:+--profile $PROFILE_ARG} $*" ;;
+  apply)          sync_engine; remote_root_script "'$REMOTE_CLI' apply ${PROFILE_ARG:+--profile $PROFILE_ARG} $*" ;;
+  verify | status) sync_engine; remote_root_script "'$REMOTE_CLI' verify" ;;
+  bench)          sync_engine; remote_root_script "'$REMOTE_CLI' bench $*" ;;
+  diff)           sync_engine; remote_root_script "'$REMOTE_CLI' diff $*" ;;
+  debloat)        cmd_debloat "$@" ;;
+  undebloat)      sync_engine; remote_root_script "'$REMOTE_CLI' undebloat" ;;
+  optimize)       sync_engine; remote_root_script "'$REMOTE_CLI' optimize $*" ;;
+  adapt)          sync_engine; remote_root_script "'$REMOTE_CLI' adapt $*" ;;
+  install-module) install_module_on_device ;;
+  uninstall)      sync_engine; remote_root_script "'$REMOTE_CLI' restore; rm -rf '$REMOTE_MOD'" ;;
+  rollback)       cmd_rollback "$@" ;;
+  extras)         cmd_extras "$@" ;;
+  shell)
+    sync_engine
+    adb_cmd shell -t "su -c 'PATH=$REMOTE_STATE/bin:\$PATH sh'"
+    ;;
+  *)
+    echo "Unknown command: $CMD" >&2
+    usage
+    exit 1
+    ;;
+esac

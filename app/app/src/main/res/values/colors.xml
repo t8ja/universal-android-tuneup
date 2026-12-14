@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_primary">#0D1117</color>
+    <color name="bg_surface">#161B22</color>
+    <color name="bg_surface_alt">#1F2630</color>
+    <color name="border_subtle">#30363D</color>
+    <color name="accent_cyan">#38BDF8</color>
+    <color name="accent_emerald">#34D399</color>
+    <color name="accent_amber">#FBBF24</color>
+    <color name="accent_rose">#FB7185</color>
+    <color name="text_primary">#F0F6FC</color>
+    <color name="text_secondary">#9CA3AF</color>
+    <color name="text_mono">#A5F3FC</color>
+    <color name="ic_launcher_bg">#0F172A</color>
+</resources>

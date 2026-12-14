@@ -1,0 +1,27 @@
+# match: alcatel tcl tct jrd 9010x pixi3
+# Verified Alcatel / TCL / JRD OEM bloat & setup overlays
+com.jrdcom
+com.jrdcom.Elabel
+com.jrdcom.Elabel.overlay
+com.jrdcom.setupwizard2
+com.android.JrdSetupWizard2.overlay
+com.jrdcom.container1.overlay
+com.jrdcom.container2.overlay
+com.jrdcom.o2ideas.overlay
+com.jrdcom.urlreservedapp1.overlay
+com.jrdcom.urlreservedapp2.overlay
+com.jrdcom.urlreservedapp3.overlay
+com.jrdcom.urlreservedapp4.overlay
+com.jrdcom.urlreservedapp5.overlay
+com.jrdcom.urlreservedapp6.overlay
+com.jrdcom.urlreservedapp7.overlay
+com.jrdcom.urlreservedapp8.overlay
+com.jrdcom.urlreservedapp9.overlay
+com.jrdcom.urlreservedapp10.overlay
+com.jrdcom.urlreservedapp11.overlay
+com.jrdcom.urlreservedapp12.overlay
+com.tcl.fota.overlay
+com.tct.videoplayer
+com.tct.videoplayer.overlay
+com.tct.weather.overlay
+com.goodix.rawdata

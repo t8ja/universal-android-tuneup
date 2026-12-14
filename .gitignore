@@ -1,0 +1,15 @@
+# Build outputs & runtime backups
+dist/
+runs/
+*.tmp
+
+# Android / Gradle build artifacts (module assets are synced dynamically at build time)
+app/.gradle/
+app/.idea/
+app/build/
+app/app/build/
+app/app/src/main/assets/droidtune/
+app/local.properties
+*.iml
+*.hprof
+.DS_Store

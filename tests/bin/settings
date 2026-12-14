@@ -1,0 +1,20 @@
+#!/bin/sh
+f="$DT_ROOT/.stub_settings"
+touch "$f"
+case "$1" in
+  get)
+    awk -F'\t' -v ns="$2" -v k="$3" '$1==ns && $2==k { v=$3 } END { if (v=="") print "null"; else print v }' "$f"
+    ;;
+  put)
+    grep -v "^$2	$3	" "$f" >"$f.tmp" 2>/dev/null || true
+    printf '%s\t%s\t%s\n' "$2" "$3" "$4" >>"$f.tmp"
+    mv "$f.tmp" "$f"
+    ;;
+  delete)
+    grep -v "^$2	$3	" "$f" >"$f.tmp" 2>/dev/null || true
+    mv "$f.tmp" "$f"
+    ;;
+  list)
+    awk -F'\t' -v ns="$2" '$1==ns { print $2 "=" $3 }' "$f"
+    ;;
+esac

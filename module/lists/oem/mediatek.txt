@@ -1,0 +1,15 @@
+# match: mediatek mt8167 mt8321
+# Verified MediaTek factory logger & diagnostic packages
+com.mediatek.mtklogger
+com.mediatek.engineermode
+com.mediatek.bluetooth.dtt
+com.mediatek.sensorhub.ui
+com.mediatek.ygps
+com.mediatek.schpwronoff
+com.mediatek.providers.drm
+com.mediatek.apst.target
+com.mediatek.atci.service
+com.mediatek.lbs.em2.ui
+com.mediatek.miravision.ui
+com.mediatek.omacp
+com.mediatek.dataprotection

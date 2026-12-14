@@ -1,0 +1,13 @@
+# match: cat bullitt s31 cats31
+# Verified CAT / Bullitt / CEI OEM packages
+# Note: se.appland.cat.v2 is a persistent priv-app on CAT S31 — use --systemless if pm disable fails.
+se.appland.cat.v2
+cei.appinstaller
+cei.appinstaller_simchange
+android.autoinstalls.config.cat.cats31
+com.catphones.register
+com.catphones.support
+com.cei.logger
+com.cei.DiagNumActivity
+oobe.cci.com.setupwizard
+com.example.erbview

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DroidTune</string>
+    <string name="nav_overview">Overview</string>
+    <string name="nav_agent">AI Optimize</string>
+    <string name="nav_compare">Compare</string>
+    <string name="nav_extras">Extras</string>
+</resources>

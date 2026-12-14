@@ -1,0 +1,8 @@
+# Opt-in full degoogle list (extras degoogle / restore-google)
+# Warning: Breaks Play-licensed / Pairip apps. Revoke Find My Device admin first if GMS fails to disable.
+com.android.vending
+com.google.android.gms
+com.google.android.gsf
+com.google.android.gsf.login
+com.google.android.configupdater
+com.google.android.gm

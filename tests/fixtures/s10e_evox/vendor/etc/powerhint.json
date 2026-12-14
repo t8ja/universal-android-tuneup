@@ -1,0 +1,6 @@
+{
+  "Nodes": [
+    {"Name": "SchedtuneBoost", "Path": "/dev/stune/top-app/schedtune.boost", "Values": ["10", "0"]},
+    {"Name": "GPUMinFreq", "Path": "/sys/devices/platform/18500000.mali/dvfs_min_lock", "Values": ["572000", "0"]}
+  ]
+}

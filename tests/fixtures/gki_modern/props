@@ -1,0 +1,12 @@
+ro.build.version.sdk=35
+ro.build.version.release=15
+ro.product.model=Pixel-GKI-Test
+ro.product.device=gki_ref
+ro.product.name=gki_ref
+ro.product.brand=google
+ro.product.manufacturer=Google
+ro.board.platform=kalama
+ro.hardware=qcom
+ro.product.cpu.abi=arm64-v8a
+ro.config.low_ram=false
+ro.lmk.use_psi=false
