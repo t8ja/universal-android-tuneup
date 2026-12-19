@@ -56,7 +56,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        activeProcess.get()?.destroyForcibly()
+        RootShell.destroyCompat(activeProcess.get())
         uiScope.cancel()
     }
 
@@ -136,7 +136,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnRunAuto.setOnClickListener { startAutonomousOptimization() }
 
         binding.btnStopAgent.setOnClickListener {
-            activeProcess.get()?.destroyForcibly()
+            RootShell.destroyCompat(activeProcess.get())
             activeJob?.cancel()
             appendConsole("\n[STOPPED by user]")
             setRunningState(false)

@@ -10,7 +10,7 @@
 #   * Never do arithmetic on byte values (mksh overflows at 2^31). Use KB/MB.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-DT_VERSION="1.0.0"
+DT_VERSION="1.0.1"
 DT_ROOT="${DT_ROOT:-}"
 DT_STATE="${DT_STATE:-$DT_ROOT/data/adb/droidtune}"
 DT_MODE="${DT_MODE:-apply}" # apply | plan

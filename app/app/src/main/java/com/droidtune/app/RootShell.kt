@@ -1,11 +1,13 @@
 package com.droidtune.app
 
+import android.os.Build
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 data class ShellResult(
@@ -17,15 +19,15 @@ data class ShellResult(
 }
 
 /**
- * Reliable root command runner supporting Magisk, KernelSU, and APatch.
- * Uses process-level isolation, explicit timeouts, and base64-encoded file writes
- * so arbitrary shell/JSON payloads never suffer quoting corruption.
+ * Reliable root command runner supporting Magisk, KernelSU, and APatch across Android 5.0-16 (API 21-36).
+ * Uses API-21-safe process timeout/destroy helpers and base64-encoded file writes so arbitrary
+ * shell/JSON payloads never suffer quoting corruption.
  */
 object RootShell {
 
     private var cachedSuBinary: String? = null
 
-    private fun resolveSu(): String {
+    internal fun resolveSu(): String {
         cachedSuBinary?.let { return it }
         val candidates = listOf(
             "/system/bin/su",
@@ -45,6 +47,42 @@ object RootShell {
         return "su"
     }
 
+    /** API 21+ safe replacement for Process.destroyForcibly() (which requires API 26). */
+    fun destroyCompat(proc: Process?) {
+        if (proc == null) return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                proc.destroyForcibly()
+            } else {
+                proc.destroy()
+            }
+        }
+    }
+
+    /** API 21+ safe replacement for Process.waitFor(long, TimeUnit) (which requires API 26). */
+    fun waitForCompat(proc: Process, timeoutMs: Long): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+        }
+        val finished = AtomicBoolean(false)
+        val waiter = Thread {
+            try {
+                proc.waitFor()
+                finished.set(true)
+            } catch (_: InterruptedException) {
+                // Timed out
+            }
+        }
+        waiter.isDaemon = true
+        waiter.start()
+        waiter.join(timeoutMs)
+        if (!finished.get()) {
+            waiter.interrupt()
+            return false
+        }
+        return true
+    }
+
     suspend fun isRootAvailable(): Boolean = withContext(Dispatchers.IO) {
         val r = exec("id -u", timeoutMs = 8_000)
         r.isSuccess && r.stdout.trim() == "0"
@@ -54,7 +92,7 @@ object RootShell {
         withContext(Dispatchers.IO) {
             val su = resolveSu()
             val proc = try {
-                ProcessBuilder(su, "-c", "sh").start()
+                ProcessBuilder(su).start()
             } catch (e: Exception) {
                 return@withContext ShellResult(-1, "", "Failed to launch su: ${e.message}")
             }
@@ -88,9 +126,9 @@ object RootShell {
                 outThread.start()
                 errThread.start()
 
-                val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+                val finished = waitForCompat(proc, timeoutMs)
                 if (!finished) {
-                    proc.destroyForcibly()
+                    destroyCompat(proc)
                     return@withContext ShellResult(
                         124,
                         outBuf.toString(),
@@ -101,7 +139,7 @@ object RootShell {
                 errThread.join(2_000)
                 ShellResult(proc.exitValue(), outBuf.toString(), errBuf.toString())
             } catch (e: Exception) {
-                proc.destroyForcibly()
+                destroyCompat(proc)
                 ShellResult(-1, "", "Root exec error: ${e.message}")
             }
         }
@@ -118,7 +156,7 @@ object RootShell {
     ): Int = withContext(Dispatchers.IO) {
         val su = resolveSu()
         val proc = try {
-            ProcessBuilder(su, "-c", "sh").start()
+            ProcessBuilder(su).start()
         } catch (e: Exception) {
             onStderrLine("Failed to start root shell: ${e.message}")
             return@withContext -1
@@ -152,7 +190,7 @@ object RootShell {
             rc
         } catch (e: Exception) {
             onStderrLine("Stream interrupted: ${e.message}")
-            proc.destroyForcibly()
+            destroyCompat(proc)
             -1
         } finally {
             activeProcessRef?.compareAndSet(proc, null)

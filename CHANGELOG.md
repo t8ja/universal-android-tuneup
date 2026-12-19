@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.1 — Android 5.0–7.1 (API 21–25) Compatibility Fix
+
+### Fixed
+- **Crash on Android 5.0–7.1 (`NoSuchMethodError: Process.waitFor(long, TimeUnit)`):** Replaced API 26+ `Process.waitFor(long, TimeUnit)` and `Process.destroyForcibly()` calls with API 21+ compatible `RootShell.waitForCompat()` / `RootShell.destroyCompat()` helpers.
+- **API 24+ `URLConnection.getContentLengthLong`:** Replaced with API 1+ `Content-Length` header parsing in `AgyManager` binary download progress.
+- **Root shell launch compatibility:** Invokes `su` directly via stdin rather than `su -c sh` for broader compatibility across older Magisk (v20.4–28.x), KernelSU, and APatch builds.
+- **Layout spacing on API 21–25:** Replaced API 26 `paddingHorizontal`/`paddingVertical`/`layout_marginHorizontal` XML attributes with `paddingStart`/`End`/`Top`/`Bottom`.
+- **CI Guard:** Added `gradle lintDebug` to GitHub Actions CI so any future API > 21 `NewApi` call fails the build automatically.
+
 ## v1.0.0 — Initial Universal Release
 
 ### Added

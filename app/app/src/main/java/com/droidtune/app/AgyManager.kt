@@ -41,7 +41,7 @@ class AgyLoginSession(
     }
 
     fun cancel() {
-        runCatching { process.destroyForcibly() }
+        RootShell.destroyCompat(process)
     }
 }
 
@@ -260,7 +260,7 @@ object AgyManager {
         writeAgySettings(useApiKey = false, allowShellTools = true)
 
         val proc = try {
-            ProcessBuilder("su", "-c", "sh").redirectErrorStream(true).start()
+            ProcessBuilder(RootShell.resolveSu()).redirectErrorStream(true).start()
         } catch (e: Exception) {
             onComplete(false, "Could not start root shell: ${e.message}")
             return@withContext null
@@ -522,7 +522,8 @@ Execute this workflow autonomously:
             if (conn.responseCode !in 200..299) {
                 throw RuntimeException("HTTP ${conn.responseCode} downloading $urlStr")
             }
-            val total = conn.contentLengthLong
+            val total = conn.getHeaderField("Content-Length")?.toLongOrNull()
+                ?: conn.contentLength.toLong()
             val digest = MessageDigest.getInstance("SHA-512")
             var downloaded = 0L
             var lastPct = -1

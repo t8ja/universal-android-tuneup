@@ -314,6 +314,18 @@ class DroidTuneCoreTest {
         assertTrue(finished.response.contains("Optimization retained"))
     }
 
+    @Test
+    fun rootShellCompat_handlesFastExitAndTimeoutOnPreOreoPath() {
+        // On JVM unit tests Build.VERSION.SDK_INT == 0 (< 26), exercising the API 21-25 fallback!
+        val fastProc = ProcessBuilder("sh", "-c", "echo ok").start()
+        assertTrue(RootShell.waitForCompat(fastProc, 5_000))
+        assertEquals(0, fastProc.exitValue())
+
+        val slowProc = ProcessBuilder("sh", "-c", "sleep 5").start()
+        assertFalse(RootShell.waitForCompat(slowProc, 150))
+        RootShell.destroyCompat(slowProc)
+    }
+
     private fun buildMinimalTar(name: String, data: ByteArray): ByteArray {
         val header = ByteArray(512)
         val nameBytes = name.toByteArray(Charsets.US_ASCII)

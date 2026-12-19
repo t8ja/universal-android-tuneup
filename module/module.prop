@@ -1,6 +1,6 @@
 id=droidtune
 name=DroidTune — Universal Android Tune-Up
-version=v1.0.0
-versionCode=100
+version=v1.0.1
+versionCode=101
 author=t8ja & community
 description=Hardware-aware universal VM/ZRAM/LMK/I/O/CPU/sched tuning, Power HAL conflict protection, retained AI device adaptations, and instant rollback.
